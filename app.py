@@ -4939,18 +4939,18 @@ def webhook():
                             with db_connection() as conn:
                                 with conn.cursor() as cur:
                                     phone_lock(cur, phone)
+                                    at = datetime.fromtimestamp(int(incoming['timestamp']), timezone.utc).isoformat()
+                                    if incoming.get('type')=='text':
+                                        manual_text=(incoming.get('text') or {})['body']
+                                    else:
+                                        kind=incoming['type']
+                                        media_names={'image':'תמונה','document':'מסמך','audio':'הודעה קולית','video':'סרטון'}
+                                        manual_text='[הלקוח שלח '+media_names[kind]+' במהלך הטיפול הידני; התוכן לא נותח על ידי יוסי]'
+                                        caption=str((incoming.get(kind) or {}).get('caption') or '').strip()
+                                        if caption:
+                                            manual_text+=' '+caption[:3000]
                                     state = read_handoff_state(cur, phone)
                                     if state['owner'] == 'operator':
-                                        at = datetime.fromtimestamp(int(incoming['timestamp']), timezone.utc).isoformat()
-                                        if incoming.get('type')=='text':
-                                            manual_text=(incoming.get('text') or {})['body']
-                                        else:
-                                            kind=incoming['type']
-                                            media_names={'image':'תמונה','document':'מסמך','audio':'הודעה קולית','video':'סרטון'}
-                                            manual_text='[הלקוח שלח '+media_names[kind]+' במהלך הטיפול הידני; התוכן לא נותח על ידי יוסי]'
-                                            caption=str((incoming.get(kind) or {}).get('caption') or '').strip()
-                                            if caption:
-                                                manual_text+=' '+caption[:3000]
                                         record_message(cur, phone, {'id':incoming['id'],'role':'customer',
                                             'text':manual_text,'at':at})
                                         received += 1
