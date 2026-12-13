@@ -35,7 +35,7 @@ from sales_items import item_context, order_inventory, pricing_shower_count, nam
 from sales_visuals import referenced_glass_sample, catalog_handle_label, handle_photo_request, handle_photos, implicit_visual_request, consultation_photos, consultation_photo_intro, declines_visuals
 from sales_reply import product_matched_photos, no_discount_reply, EXPENSIVE_WORD, is_price_objection, comparison_turn, sales_output_format, normalize_sales_fields, quote_facts_for_turn, safe_quote_wording, open_finish_question, grounded_price_comparison, retain_known_quote_choices, personal_service_value, shower_thickness_reply, shower_six_mm_choice, canonical_finish_text, ROSE_GOLD
 from sales_dialogue import has_existing_shower, validated_project_evidence, omit_unasked_readiness, deferred_measurement_reply, preserves_consultation_step, consultation_plan, discovery_before_quote, compact_instructions, dialogue_context, sales_turn_context, api_usage_metrics, warranty_only_request, mixed_warranty_reply, bath_entry_constraint
-from handoff_store import ensure_tables as ensure_handoff_tables, parse_echoes, record_message, read_state as read_handoff_state, authorized_send, phone_lock, reset_sales_handoff, clear_sales_dialogue
+from handoff_store import ensure_tables as ensure_handoff_tables, parse_echoes, record_message, recover_manual_inbound, read_state as read_handoff_state, authorized_send, phone_lock, reset_sales_handoff, clear_sales_dialogue
 from handoff_state import automatic_reply_allowed, resume_context, HandoffError, requests_new_conversation
 from handoff_api import register_routes as register_handoff_routes
 from contextlib import nullcontext, closing
@@ -2047,6 +2047,10 @@ def helpful_quote_followup(data, customer_request, first_message=False):
     if data.get('configuration') == 'הזזה 2 קבועים + דלת':
         return greeting + missing_quote_detail(data)
     if data.get('configuration') not in BOM and data.get('configuration') not in SLIDING:
+        if data.get('layout_geometry') in ('front', 'corner'):
+            return greeting + missing_layout_detail(data)
+        if len(data.get('sales_items') or {}) > 1:
+            return greeting + 'באיזה מקלחון נתחיל, ומה המבנה שלו, פינתי או חזית בין קירות?'
         if 'פינתי' in text:
             return greeting + 'למקלחון פינתי אפשר להתאים פתיחה נוחה לפי המקום בחדר. יש לידו כיור או אסלה שצריך להתחשב בהם?'
         return greeting + 'המחיר תלוי בגודל ובמבנה המקלחון. הוא מיועד לפינה או לפתח בין שני קירות?'
@@ -4952,7 +4956,18 @@ def webhook():
                                         received += 1
                                         continue
                         except Exception as error:
-                            app.logger.error('MANUAL_INBOUND_STORAGE_FAILED type=%s',type(error).__name__)
+                            app.logger.error('MANUAL_INBOUND_STORAGE_FAILED type=%s reason=%s',type(error).__name__,str(error)[:160] if isinstance(error,HandoffError) else 'database_error')
+                            if isinstance(error, HandoffError):
+                                try:
+                                    with db_connection() as conn:
+                                        with conn.cursor() as cur:
+                                            recover_manual_inbound(cur, phone, {
+                                                'id':incoming['id'], 'role':'customer',
+                                                'text':manual_text, 'at':at}, str(error))
+                                    received += 1
+                                    continue
+                                except Exception:
+                                    app.logger.error('MANUAL_INBOUND_RECOVERY_FAILED')
                             return 'Manual conversation storage unavailable', 503
                     pending.append(incoming)
                 value = {**value, 'messages':pending}
