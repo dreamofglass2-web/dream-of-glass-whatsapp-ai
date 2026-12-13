@@ -120,6 +120,35 @@ def capture_suppression(cursor, phone, state):
     state['silenced_inbound_at'] = inbound.isoformat() if inbound else None
 
 
+def recover_manual_inbound(cursor, phone, message, reason):
+    """Keep a verified inbound visible when bounded handoff history rejects it."""
+    import hashlib
+    instant_message = {'id': message['id'], 'role': 'customer',
+                       'text': str(message['text']), 'at': message['at']}
+    # Validate identity, role and timestamp independently of oversized text.
+    append_verified_message(new_state(), dict(instant_message, text=''))
+    phone_lock(cursor, phone)
+    cursor.execute('''CREATE TABLE IF NOT EXISTS yossi_manual_inbound_recovery (
+        phone TEXT NOT NULL REFERENCES glass_leads(phone) ON DELETE CASCADE,
+        message_id TEXT NOT NULL, digest TEXT NOT NULL, message JSONB NOT NULL,
+        reason TEXT NOT NULL, received_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        PRIMARY KEY(phone,message_id,digest))''')
+    digest = hashlib.sha256(json.dumps(instant_message, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+    cursor.execute('''INSERT INTO yossi_manual_inbound_recovery
+        (phone,message_id,digest,message,reason) VALUES(%s,%s,%s,%s::jsonb,%s)
+        ON CONFLICT DO NOTHING RETURNING message_id''',
+        (phone,message['id'],digest,json.dumps(instant_message,ensure_ascii=False),reason[:200]))
+    if cursor.fetchone() is None:
+        return False
+    cursor.execute('''UPDATE glass_leads SET conversation =
+        COALESCE(conversation,'[]'::jsonb) || jsonb_build_array(jsonb_build_object(
+            'role','user','content',%s::text,'at',%s::text)),
+        last_inbound_at=GREATEST(last_inbound_at,%s::timestamptz)
+        WHERE phone=%s''', (message['text'], message['at'], message['at'], phone))
+    # Keep operator control and every original handoff event intact.
+    return True
+
+
 def record_message(cursor, phone, message, *, operator=False):
     phone_lock(cursor, phone)
     state = read_state(cursor, phone)

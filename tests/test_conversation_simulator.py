@@ -2371,3 +2371,17 @@ class SalesIntentBoundaryScenarios(unittest.TestCase):
         self.assertIn('לא בהכרח', reply)
         self.assertIn('האסלה ביחס לפתח', reply)
         self.assertNotIn('60', reply)
+
+class RetainedLayoutFollowupTests(unittest.TestCase):
+    def test_corner_layout_does_not_restart_shape_discovery(self):
+        result = yossi.helpful_quote_followup(
+            {'product':'מקלחון','layout_geometry':'corner','width_cm':90,'second_width_cm':90},
+            'אין שם ארון')
+        self.assertNotIn('פינה או',result)
+        self.assertIn('ארון או אסלה',result)
+
+    def test_front_layout_asks_clearance_after_known_width(self):
+        result = yossi.helpful_quote_followup(
+            {'product':'מקלחון','layout_geometry':'front','width_cm':105}, 'יש מקום')
+        self.assertNotIn('בין שני קירות?',result)
+        self.assertIn('להיפתח',result)

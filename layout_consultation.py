@@ -20,6 +20,11 @@ def layout_consultation_reply(text, specs, previous=''):
 def capture_layout_geometry(state, customer, previous=''):
     """A shape is not a bill-of-materials configuration or customer approval."""
     text=str(customer or '').strip().rstrip('.!?').strip()
+    if not re.search(r'לא.{0,12}(?:פינתי|בפינה|חזית)|\sאו\s|אולי|האם|מתלבט|\?', str(customer)):
+        if re.search(r'(?:^|[ ,])(?:זה|הוא|המקלחון)\s+(?:בפינה|פינתי)(?:[ ,.!]|$)', text):
+            state['layout_geometry'] = 'corner'
+        elif re.search(r'(?:רק בחזית|בין (?:שני|2) (?:ה)?קירות)', text):
+            state['layout_geometry'] = 'front'
     front = re.search(r'(?<![א-ת])(?:זכוכית\s+)?רק\s+(?:מקדימה|בחזית)(?![א-ת])', text)
     prefix = re.split(r'[,.;!?]',text[:front.start()])[-1] if front else ''
     plain_front = bool(front and not re.search(r'לא\s*$|לא רוצה|לא צריך|אולי|האם|אפשר',prefix)
