@@ -1,7 +1,7 @@
 import os
 import unittest
 from quote_lab.postgres_store import PostgresQuoteStore
-from handoff_store import ensure_tables, read_state, owner_action, record_message, authorized_send
+from handoff_store import ensure_tables, read_state, owner_action, record_message, recover_manual_inbound, authorized_send
 from handoff_state import HandoffError
 
 
@@ -94,3 +94,20 @@ class HandoffStoreTests(unittest.TestCase):
         with self.assertRaises(HandoffError):
             with authorized_send(connect,'0000000999',0):
                 self.fail('Paused conversation must not start a send')
+
+    def test_rejected_manual_inbound_is_visible_and_replay_is_idempotent(self):
+        with self.store._transaction() as cursor:
+            cursor.execute("ALTER TABLE glass_leads ADD COLUMN IF NOT EXISTS conversation JSONB DEFAULT '[]'")
+            cursor.execute("UPDATE glass_leads SET conversation='[]' WHERE phone='0000000999'")
+            owner_action(cursor, '0000000999', 0, {'type':'takeover'}, self.now)
+            message = {'id':'wamid.recovery', 'role':'customer', 'text':'x' * 20001, 'at':self.now}
+            with self.assertRaises(HandoffError):
+                record_message(cursor, '0000000999', message)
+            self.assertTrue(recover_manual_inbound(cursor, '0000000999', message, 'Invalid message content'))
+            self.assertFalse(recover_manual_inbound(cursor, '0000000999', message, 'Invalid message content'))
+            cursor.execute("SELECT conversation FROM glass_leads WHERE phone='0000000999'")
+            conversation = cursor.fetchone()['conversation']
+            self.assertEqual(len(conversation), 1)
+            self.assertEqual(conversation[0]['content'], message['text'])
+            self.assertEqual(read_state(cursor, '0000000999')['owner'], 'operator')
+            cursor.execute("DELETE FROM yossi_manual_inbound_recovery WHERE phone='0000000999'")
